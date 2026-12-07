@@ -22,26 +22,76 @@ This project compares a recurrent model and two Transformer-based models for for
 
 Full details: [report](docs/report.pdf) · [presentation](docs/presentation.pdf)
 
-## Repository contents
+## Repository structure
 
-| File | Description |
-|---|---|
-| `code.py` | The whole project in one script: data download, verification and cleaning, exploratory analysis, preprocessing, baselines, LSTM correctness test, training of all models, evaluation and figures |
-| `dataset.csv` | Download link of the UCI "Power Consumption of Tetouan City" dataset (fetched automatically by `code.py`) |
-| `requirements.txt` | Python dependencies |
-| `docs/report.pdf` | Final report |
-| `docs/presentation.pdf` | Presentation slides |
+```
+src/
+  config.py              all project decisions (horizons, splits, features, Ramadan dates)
+  metrics.py             MAE, RMSE, sMAPE by horizon
+  run_baseline.py        splits + seasonal-naive baselines
+  train.py               shared training and evaluation harness for every deep model
+  analyze.py             final tables, error analysis, compute cost, TFT interpretability, figures
+  data/
+    inspect_raw.py       dataset verification
+    eda.py               exploratory analysis and plots
+    load.py              single loader for the raw file
+    preprocess.py        leak-free preprocessing (split by day, scaler fitted on training rows)
+    windows.py           fast batching of forecast windows
+  models/
+    baseline.py          seasonal naive
+    lstm_scratch.py      LSTM written from scratch (no nn.LSTM)
+    revin.py             reversible instance normalisation
+    patchtst.py          PatchTST
+    tft.py               compact Temporal Fusion Transformer
+tests/
+  test_lstm_scratch.py   equivalence test vs torch.nn.LSTM + speed benchmark
+docs/                    report and presentation
+```
 
 ## How to run
 
+From the repository root:
+
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python code.py
+
+# 1. Data: download and unzip into data/raw/
+mkdir -p data/raw
+curl -L -o data/raw/tetouan.zip "https://archive.ics.uci.edu/static/public/849/power+consumption+of+tetouan+city.zip"
+unzip data/raw/tetouan.zip -d data/raw/ && rm data/raw/tetouan.zip
+
+# 2. Data verification and exploration
+python -m src.data.inspect_raw
+python -m src.data.eda
+
+# 3. Splits and baselines
+python -m src.run_baseline
+
+# 4. LSTM-from-scratch correctness test and benchmark
+python -m tests.test_lstm_scratch
+
+# 5. Training: every model / history / weather setting, 3 seeds
+for s in 42 1 2; do
+  for ctx in 24h 7d; do
+    for wx in 0 1; do
+      python -m src.train --model lstm --context $ctx --weather $wx --seed $s
+      python -m src.train --model tft  --context $ctx --weather $wx --seed $s
+    done
+    python -m src.train --model patchtst --context $ctx --weather 0 --seed $s
+  done
+done
+# RevIN ablation
+python -m src.train --model lstm --context 24h --weather 0 --revin 0
+python -m src.train --model lstm --context 24h --weather 1 --revin 0
+
+# 6. Final tables and figures
+python -m src.analyze
 ```
 
-On its first run, `code.py` downloads the dataset into `data/`, then writes tables, figures, per-run results and a full log to `outputs/`. The script is resumable: finished training runs are skipped if it is run again.
+Results go to `results/` (per-run metrics and summary tables) and `plots/` (figures); model weights to `checkpoints/`. TFT's learning rate (3e-4) was selected on validation from {1e-3, 3e-4}; to repeat that check, run `python -m src.train --model tft --context 24h --weather 0 --lr 1e-3` and compare the validation MAE.
 
-Training took about 3.5 hours in total on a MacBook Pro M4 (Apple MPS GPU). A CUDA or Apple GPU is used automatically; CPU-only runs are much slower. Seeds are fixed, but GPU computations are not bit-exact across machines, so individual numbers may differ slightly from the report.
+Training took about 3.5 hours in total on a MacBook Pro M4 (Apple MPS GPU), which `train.py` uses automatically. Seeds are fixed, but GPU computations are not bit-exact across machines, so individual numbers may differ slightly from the report.
 
 ## Data
 
