@@ -1,5 +1,8 @@
-outputs/
-data/
+/data/
+/results/
+/plots/
+/checkpoints/
+/logs/
 __pycache__/
 .venv/
 *.pyc
